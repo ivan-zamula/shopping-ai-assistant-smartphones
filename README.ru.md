@@ -1,4 +1,4 @@
-# Smartphone Shopping Assistant
+# Shopping AI-Assistant (Smartphones)
 
 [English](README.md) | [Русский](README.ru.md)
 

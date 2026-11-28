@@ -110,6 +110,12 @@ HF-кэш, смонтированный read-only. Для другой ОС/се
 режим host networking не заявлен универсальным. `SSA_UV_IMAGE` позволяет выбрать
 локальный bootstrap-образ uv; значение по умолчанию — официальный uv 0.13.7.
 
+При нестабильной сети положите скачанные `.whl` в `docker/wheels/` перед
+сборкой. Они исключены из Git; установщик проверяет версии и SHA-256 по
+экспорту `uv.lock`. Остальные зависимости скачиваются из индексов пакетов.
+`SSA_PACKAGE_INDEX` позволяет задать зеркало PyPI при сборке (по умолчанию
+`https://pypi.org/simple`); CPU PyTorch остаётся в официальном индексе PyTorch.
+
 Backend CMS выполняет POST с ключом, сохраняет session_id/token и UUID сообщения,
 затем опрашивает GET или передаёт SSE своему frontend. Для удалённого сайта
 нужен HTTPS reverse proxy на сервере API, с отключённой буферизацией SSE
@@ -136,6 +142,10 @@ rejects lost worker-lock ownership; stale workers cannot commit results.
 
 The optional Linux Compose profile binds loopback and mounts the existing HF
 cache read-only. Override SSA_UV_IMAGE for a preloaded uv bootstrap if necessary.
+For unreliable networks, place downloaded wheels in `docker/wheels/` (ignored
+by Git) and optionally set SSA_PACKAGE_INDEX to a PyPI mirror. Dependency
+versions and SHA-256 hashes remain enforced from uv.lock; CPU PyTorch uses
+its official index. Other packages still require network access.
 For remote integration, terminate HTTPS at a reverse proxy and disable SSE
 buffering. Public deployment and a specific CMS plugin are outside this version.
 
@@ -146,14 +156,27 @@ buffering. Public deployment and a specific CMS plugin are outside this version.
 и поиск дешевле. Streamlit проверен через HTTP к этому API. 167 тестов проекта
 и 172 теста независимого прогона с дополнительными пробами прошли.
 
-Контейнерная конфигурация проверена статически (`docker compose config --quiet`),
-но образ приложения НЕ собран и запуск контейнера НЕ проверен: PyPI разрывает
-загрузку зафиксированной jinja2==3.1.6 после повторов. Сначала также истёк тайм-аут
-скачивания uv; локальный bootstrap uv0.13.7 собран, но не устранил разрыв PyPI.
-Исходные зависимости и их хеши не ослаблялись. Повторите контейнерную сборку при
-доступной сети; проверенный нативный запуск выше доступен сейчас.
+2026-11-29: образ приложения собран, контейнерный запуск проверен на Linux.
+После сбоев PyPI использованы локальные wheels Jinja2/safetensors, проверенные
+по SHA-256 из `uv.lock`, зеркало PyPI Tsinghua и локальный bootstrap uv 0.13.7.
+Остальные зависимости также установлены с обязательной проверкой хешей.
+Сборка с официальными индексами без этих обходов здесь не подтверждена.
 
-Native API and HTTP UI smoke passed, including real model/retrieval and restart
-continuity. Container configuration passed static validation; the application
-image build failed on a PyPI connection reset for pinned jinja2==3.1.6. No
-container runtime acceptance or public deployment is claimed.
+В контейнере прошли `/readyz`, реальный поиск через PostgreSQL/Qdrant/Ollama,
+авторизация, идемпотентность и SSE-replay. После пересоздания контейнера
+сохранились результат и диалог; сравнение двух товаров и поиск дешевле
+с сохранением бренда прошли. Модели подключены из существующего read-only
+кэша; кэш установщика и скачанные wheels в итоговый образ не включены.
+Контейнер оставлен работающим на `127.0.0.1:8080`. Публичного внедрения
+и приёмки владельцем нет.
+
+On 2026-11-29, the Linux application image built successfully using verified
+local Jinja2/safetensors wheels, the Tsinghua PyPI mirror and a local uv 0.13.7
+bootstrap. Locked versions and SHA-256 hashes were enforced. An unassisted build
+using only the default upstream sources remains unverified in this environment.
+Container readiness, real retrieval/model calls, authentication, idempotency and
+SSE replay passed. Recreating the container preserved results and conversation
+state; comparison and cheaper-product follow-ups passed. Existing models are
+mounted read-only; downloaded wheels and installer caches are absent from the
+runtime image. The container is running on loopback port 8080. Public deployment
+and owner acceptance have not been performed.

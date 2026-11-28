@@ -35,6 +35,7 @@ services:
       context: .
       args:
         UV_IMAGE: ${SSA_UV_IMAGE:-ghcr.io/astral-sh/uv:0.13.7}
+        PACKAGE_INDEX: ${SSA_PACKAGE_INDEX:-https://pypi.org/simple}
     network_mode: host
     depends_on:
       postgres:

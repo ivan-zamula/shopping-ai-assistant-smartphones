@@ -4,5 +4,9 @@
 !uv.lock
 !src/
 !src/**
+!docker/
+!docker/wheels/
+!docker/wheels/.gitkeep
+!docker/wheels/*.whl
 **/__pycache__/
 **/*.pyc

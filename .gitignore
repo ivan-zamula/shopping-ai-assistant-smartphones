@@ -18,3 +18,4 @@ var/
 .idea/
 .vscode/
 *.bak
+docker/wheels/*.whl

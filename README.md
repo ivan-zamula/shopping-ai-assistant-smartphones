@@ -1,6 +1,6 @@
 # Shopping AI-Assistant (Smartphones)
 
-[English](README.md) | [Русский](README.ru.md)
+[English](README.md) | [Русский](README.ru.md) | [Deutsch](README.de.md)
 
 A local smartphone catalog assistant with a Streamlit chat interface. It combines
 PostgreSQL filters, E5/Qdrant retrieval and selection by an installed Ollama model.

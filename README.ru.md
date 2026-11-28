@@ -1,6 +1,6 @@
-# Shopping AI-Assistant (Smartphones)
+# ИИ-Помощник продаж (Смартфоны)
 
-[English](README.md) | [Русский](README.ru.md)
+[English](README.md) | [Русский](README.ru.md) | [Deutsch](README.de.md)
 
 Локальный помощник по каталогу смартфонов с чатом на Streamlit. Сочетает
 фильтры PostgreSQL, поиск E5/Qdrant и отбор установленной моделью Ollama.

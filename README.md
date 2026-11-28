@@ -8,8 +8,17 @@ PostgreSQL filters, E5/Qdrant retrieval and selection by an installed Ollama mod
 **Current status:** all 1,816 catalog records are loaded into PostgreSQL and Qdrant
 with matching UUIDs. Text and sidebar filters, dialogue refinement and product
 comparison are implemented. LangGraph controls the dialogue and bounded search
-retry, with local execution diagnostics. Local checks passed: 156 tests and live
+retry, with local execution diagnostics. Local checks passed: 167 tests and live
 RU/EN browser scenarios. This is a local demo; production deployment has not been tested.
+
+## Independent service
+
+The CMS-neutral FastAPI service exposes persistent sessions, asynchronous requests
+and SSE. Streamlit now uses HTTP. [Integration and startup guide](docs/API.md#english-integration).
+Local repository checks: 167 tests; independent review: 172 including additional
+probes. The API was tested with real PostgreSQL/Qdrant/Ollama, idempotent replay,
+SSE replay and a restart followed by comparison and cheaper results. Deployment
+checks and their limits are recorded locally; no public deployment is claimed.
 
 ## Interface
 
@@ -78,13 +87,15 @@ stores full-catalog vectors in Qdrant. Model files remain in the Hugging Face ca
 ### Current application flow
 
 The assistant uses a compiled LangGraph `StateGraph`. Streamlit calls
-`SearchService.handle`; graph nodes run intent parsing, filter validation,
+the HTTP API; its worker invokes `SearchService.handle`. Graph nodes run intent parsing, filter validation,
 clarification, comparison and retrieval. SQL, vectors and model access remain
 inside the service. The current graph is:
 
 ```mermaid
 flowchart TD
-    UI[Streamlit RU/EN] --> P[Parse intent and merge filters]
+    UI[Streamlit / CMS backend] --> API[HTTP API: jobs and SSE]
+    API --> EXEC[Background worker]
+    EXEC --> P[Parse intent and merge filters]
     P -->|Clarify| C[Ask for clarification]
     P -->|Compare| DB[Read PostgreSQL product rows]
     P -->|Search| Q[Prepare semantic query]
@@ -112,9 +123,9 @@ rewrites; lexical checks reject added numbers, recognized conflicting constraint
 negation changes and control characters. They do not prove semantic equivalence.
 
 The model selects allowed catalog IDs; the application displays current database
-facts. Comparisons do not run vector retrieval. Session state lives in process
-memory; requests within one session are serialized, and separate sessions remain
-independent. Restarting the app clears conversations. The collapsed **Search
+facts. Comparisons do not run vector retrieval. The API persists session state
+in PostgreSQL; requests within one session are serialized and separate sessions
+remain independent. Restarting the API preserves sessions and finished results. The collapsed **Search
 execution** panel shows nodes, timings, search queries, call counts and stop reason.
 External tracing is disabled for this workflow.
 
@@ -175,6 +186,8 @@ installed Ollama model `qwen3:1.7b` locally (no model download is part of this
 project setup), then start the UI:
 
 ```bash
+uv run --locked uvicorn smartphone_shopping_assistant.api:create_app --factory --host 127.0.0.1 --port 8080
+# In another terminal, with SSA_API_KEY configured in .env:
 uv run --locked streamlit run app.py --server.address 127.0.0.1 --server.port 8501
 ```
 

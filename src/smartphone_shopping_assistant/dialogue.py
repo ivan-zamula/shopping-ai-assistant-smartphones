@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from threading import Lock
 from uuid import UUID
@@ -10,7 +11,7 @@ from .contracts import FilterPatch, SearchFilters
 from .llm import LocalLLM
 from .search import SearchEngine
 from .workflow import DialogueResponse as DialogueResponse
-from .workflow import build_workflow, run_workflow
+from .workflow import WorkflowStep, build_workflow, run_workflow
 
 
 @dataclass
@@ -28,7 +29,13 @@ class SearchService:
         self._workflow = build_workflow(self.engine, self.llm)
 
     def handle(
-        self, text: str, session: SessionState, ui_changes: FilterPatch | None = None
+        self,
+        text: str,
+        session: SessionState,
+        ui_changes: FilterPatch | None = None,
+        *,
+        deadline: float | None = None,
+        on_step: Callable[[WorkflowStep], None] | None = None,
     ) -> DialogueResponse:
         """Return a fresh response and apply session changes after the graph completes."""
         with session._lock:
@@ -39,6 +46,8 @@ class SearchService:
                 session.filters,
                 session.semantic_query,
                 session.last_successful_ids,
+                deadline=deadline,
+                on_step=on_step,
             )
             if request is not None:
                 session.filters, session.semantic_query = request.filters, request.query

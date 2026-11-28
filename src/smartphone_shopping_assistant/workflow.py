@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from itertools import zip_longest
 from time import monotonic, perf_counter
 from typing import Literal, TypedDict
@@ -531,10 +532,13 @@ def run_workflow(
     filters: SearchFilters,
     previous_query: str,
     previous_ids: list[UUID],
+    *,
+    deadline: float | None = None,
+    on_step: Callable[[WorkflowStep], None] | None = None,
 ) -> tuple[DialogueResponse, SearchRequest | None, list[UUID] | None]:
     initial: WorkflowState = {
         "request_id": uuid4(),
-        "deadline": monotonic() + 180,
+        "deadline": min(deadline, monotonic() + 180) if deadline is not None else monotonic() + 180,
         "text": text,
         "ui_changes": ui_changes or FilterPatch(),
         "filters": filters,
@@ -555,8 +559,11 @@ def run_workflow(
             ):
                 for node, update in event.items():
                     now = perf_counter()
-                    steps.append(WorkflowStep(node=node, elapsed_ms=(now - started) * 1000))
-                    started = now
+                    step = WorkflowStep(node=node, elapsed_ms=(now - started) * 1000)
+                    steps.append(step)
+                    if on_step is not None:
+                        on_step(step)
+                    started = perf_counter()
                     state.update(update)
         response = state["response"]
         _check_deadline(state)

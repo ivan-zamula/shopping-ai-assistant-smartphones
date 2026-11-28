@@ -111,6 +111,25 @@ def setup():
     return SearchService(engine, llm), engine, llm, SessionState()
 
 
+def test_service_streams_steps_and_honors_caller_deadline(monkeypatch):
+    service, engine, llm, session = setup()
+    now = 100.0
+    monkeypatch.setattr("smartphone_shopping_assistant.workflow.monotonic", lambda: now)
+    completed = []
+
+    def on_step(step):
+        nonlocal now
+        completed.append(step)
+        now = 101.0
+
+    result = service.handle("test phones", session, deadline=101.0, on_step=on_step)
+    assert [step.node for step in completed] == ["parse_validate"]
+    assert result.diagnostics.stop_reason == "deadline"
+    assert not engine.requests
+    assert llm.select_calls == 0
+    assert session.semantic_query == ""
+
+
 def test_unsupported_water_protection_requires_clarification():
     service, engine, llm, session = setup()
     for query in ("water resistance", "waterproof", "водозащита"):

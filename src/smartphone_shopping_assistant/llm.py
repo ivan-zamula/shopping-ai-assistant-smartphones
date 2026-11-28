@@ -229,9 +229,12 @@ class LocalLLM:
     current exact filters before presenting database-backed product facts.
     """
 
-    def __init__(self, model: str = MODEL, client: httpx.Client | None = None):
+    def __init__(
+        self, model: str = MODEL, client: httpx.Client | None = None, *, chat_url: str = OLLAMA_URL
+    ):
         self.model = model
         self.client = client or httpx.Client(trust_env=False)
+        self.chat_url = chat_url
 
     def _chat(
         self, system: str, data: dict, schema: dict, deadline: float | None, num_ctx: int = 2048
@@ -245,7 +248,7 @@ class LocalLLM:
             calls.reserve()
         try:
             response = self.client.post(
-                OLLAMA_URL,
+                self.chat_url,
                 json={
                     "model": self.model,
                     "stream": False,

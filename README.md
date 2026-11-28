@@ -27,7 +27,51 @@ checks and their limits are recorded locally; no public deployment is claimed.
 The English interface with live catalog search results. Product names and prices
 are preserved from the historical catalog; the source currency is unconfirmed.
 
+## HTTP API
+
+The independent service runs at `http://127.0.0.1:8080`. Open the interactive
+[Swagger UI](http://127.0.0.1:8080/docs), download the
+[OpenAPI schema](http://127.0.0.1:8080/openapi.json), or read the
+[API contract and integration guide](docs/API.md#english-integration).
+The local service must be running for the interactive documentation.
+
+All `/v1` endpoints require `X-API-Key`. After creating a session, also send
+`Authorization: Bearer <session_token>`. Store credentials on the CMS or
+application backend; browser and mobile clients call their own backend.
+
+| Method | Path | Result |
+|---|---|---|
+| POST | `/v1/sessions` | 201: `session_id`, `session_token` |
+| POST | `/v1/sessions/{id}/messages` | 202: background job `request_id` |
+| GET | `/v1/requests/{id}` | Status and result or error |
+| GET | `/v1/requests/{id}/events` | SSE status and step events |
+| DELETE | `/v1/sessions/{id}` | 204: delete an idle session |
+| GET | `/healthz`, `/readyz` | Liveness and dependency readiness; no credentials |
+
+Create a session, then submit a message such as:
+
+```json
+{"text":"Show Samsung phones","language":"en","ui_changes":{},"client_request_id":"186d022d-fd12-46c7-8822-7466556735e6"}
+```
+
+Poll the returned job ID or subscribe to SSE. Job states are `queued`, `running`,
+`completed` and `failed`; a completed job contains `result.display_message` and
+`result.response` with products, filters and diagnostics. Use a new UUID for each
+new message; retry an uncertain submission with the same UUID and unchanged body.
+Reconnect SSE with `Last-Event-ID` to resume events without submitting another job.
+
 ## Architecture
+
+### Independent assistant service
+
+Streamlit already uses this HTTP API. Website and mobile integrations connect
+through their own backend; those clients are planned. FastAPI persists jobs and
+sessions in PostgreSQL, and its background worker runs the LangGraph workflow.
+The workflow uses PostgreSQL filters, E5/Qdrant retrieval and the local Ollama model.
+
+![Assistant HTTP service architecture](assets/service-architecture.svg)
+
+### Target service architecture
 
 The diagram shows the target service architecture. The website calls the assistant,
 catalog, order, account and other services through their APIs. The assistant contains

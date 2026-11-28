@@ -7,7 +7,7 @@ from uuid import uuid4
 from streamlit.testing.v1 import AppTest
 
 from smartphone_shopping_assistant.contracts import ProductCard, SearchFilters
-from smartphone_shopping_assistant.dialogue import DialogueResponse
+from smartphone_shopping_assistant.workflow import DialogueResponse
 
 
 def _response(status="error", message="Поиск сейчас недоступен."):
@@ -28,11 +28,11 @@ def test_app_has_local_model_currency_and_independent_sessions():
 def test_filter_application_only_sends_changed_fields_and_error_is_fresh():
     calls = []
 
-    def handle(self, text, session, ui_changes=None):
+    def handle(self, text, session, ui_changes=None, *, language="ru"):
         calls.append((text, ui_changes))
         return _response()
 
-    with patch("smartphone_shopping_assistant.dialogue.SearchService.handle", handle):
+    with patch("smartphone_shopping_assistant.api_client.APIClient.handle", handle):
         app = AppTest.from_file(Path(__file__).resolve().parents[1] / "app.py").run()
         app.text_input(key="ui_brands").set_value("Samsung")
         app.button(key="FormSubmitter:filters-Применить фильтры").click().run()
@@ -48,11 +48,11 @@ def test_filter_application_only_sends_changed_fields_and_error_is_fresh():
 def test_clear_failure_restores_fields_and_retries():
     calls = []
 
-    def handle(self, text, session, ui_changes=None):
+    def handle(self, text, session, ui_changes=None, *, language="ru"):
         calls.append(ui_changes)
         return _response("ok" if len(calls) == 1 else "error")
 
-    with patch("smartphone_shopping_assistant.dialogue.SearchService.handle", handle):
+    with patch("smartphone_shopping_assistant.api_client.APIClient.handle", handle):
         app = AppTest.from_file(Path(__file__).resolve().parents[1] / "app.py").run()
         app.text_input(key="ui_brands").set_value("Samsung")
         app.button(key="FormSubmitter:filters-Применить фильтры").click().run()
@@ -87,13 +87,13 @@ def test_readable_filters_and_numbered_cards():
         }
     )
 
-    def handle(self, text, session, ui_changes=None):
+    def handle(self, text, session, ui_changes=None, *, language="ru"):
         session.filters = SearchFilters(brands=["Acme"])
         return DialogueResponse(
             request_id=uuid4(), status="ok", filters=session.filters, items=[card]
         )
 
-    with patch("smartphone_shopping_assistant.dialogue.SearchService.handle", handle):
+    with patch("smartphone_shopping_assistant.api_client.APIClient.handle", handle):
         app = AppTest.from_file(Path(__file__).resolve().parents[1] / "app.py").run()
         app.text_input(key="ui_brands").set_value("Acme")
         app.button(key="FormSubmitter:filters-Применить фильтры").click().run()
@@ -125,13 +125,13 @@ def test_previous_cards_are_collapsed_after_new_error():
     )
     calls = []
 
-    def handle(self, text, session, ui_changes=None):
+    def handle(self, text, session, ui_changes=None, *, language="ru"):
         calls.append(text)
         if len(calls) == 1:
             return DialogueResponse(request_id=uuid4(), status="ok", items=[card])
         return _response()
 
-    with patch("smartphone_shopping_assistant.dialogue.SearchService.handle", handle):
+    with patch("smartphone_shopping_assistant.api_client.APIClient.handle", handle):
         app = AppTest.from_file(Path(__file__).resolve().parents[1] / "app.py").run()
         app.button[1].click().run()
         app.button[1].click().run()
@@ -145,11 +145,11 @@ def test_previous_cards_are_collapsed_after_new_error():
 def test_english_locale_translates_errors_and_preserves_filter_values():
     calls = []
 
-    def handle(self, text, session, ui_changes=None):
+    def handle(self, text, session, ui_changes=None, *, language="ru"):
         calls.append(ui_changes)
         return _response(message="Поиск сейчас недоступен. Повторите запрос позже.")
 
-    with patch("smartphone_shopping_assistant.dialogue.SearchService.handle", handle):
+    with patch("smartphone_shopping_assistant.api_client.APIClient.handle", handle):
         app = AppTest.from_file(Path(__file__).resolve().parents[1] / "app.py")
         app.query_params["lang"] = "en"
         app.run()
@@ -262,3 +262,37 @@ def test_search_diagnostics_collapsed_and_translated():
     assert any("Ollama calls: 4" in item.value for item in panel.caption)
     assert any("Retrieve candidates" in item.value for item in panel.caption)
     assert panel.text[0].value == "Query 1 · phone"
+
+
+def test_pending_request_can_resume_after_interrupted_streamlit_run():
+    import streamlit as st
+
+    from smartphone_shopping_assistant.api_client import PendingMessage
+
+    def handle(self, text, session, ui_changes=None, *, language="ru"):
+        session.pending = PendingMessage(
+            {
+                "text": text,
+                "language": language,
+                "ui_changes": {},
+                "client_request_id": str(uuid4()),
+            },
+            request_id=uuid4(),
+        )
+        st.rerun()
+
+    def resume(self, session):
+        assert session.pending.payload["text"] == "Samsung"
+        session.pending = None
+        return _response("empty", "Подходящие товары не выбраны.")
+
+    boundary = "smartphone_shopping_assistant.api_client.APIClient"
+    with patch(boundary + ".handle", handle), patch(boundary + ".resume", resume):
+        app = AppTest.from_file(Path(__file__).resolve().parents[1] / "app.py").run()
+        app.chat_input[0].set_value("Samsung").run()
+        assert not app.exception
+        assert "Продолжите ожидание" in app.error[0].value
+        next(button for button in app.button if button.label == "Продолжить ожидание").click().run()
+        assert not app.exception
+        assert app.session_state.dialogue.pending is None
+        assert app.session_state.history[-1][0] == "Samsung"

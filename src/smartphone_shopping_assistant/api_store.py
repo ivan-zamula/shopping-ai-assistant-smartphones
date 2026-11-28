@@ -29,9 +29,12 @@ class Store:
         self.ttl_seconds = ttl_seconds
         self.queue_size = queue_size
 
-    def connect(self):
+    def connect(self, *, connect_timeout=None):
+        postgres = self.postgres
+        if connect_timeout is not None:
+            postgres = postgres | {"connect_timeout": connect_timeout}
         return psycopg.connect(
-            **self.postgres,
+            **postgres,
             row_factory=dict_row,
             autocommit=True,
             options="-c statement_timeout=5000 -c lock_timeout=5000",
@@ -53,6 +56,21 @@ class Store:
                     self._transition(conn, job["id"], "interrupted")
                 self._cleanup(conn)
             yield conn
+
+    def owns_worker_lock(self, backend_pid):
+        with self.connect(connect_timeout=2) as conn:
+            return conn.execute(
+                """SELECT EXISTS (
+                       SELECT 1 FROM pg_locks
+                       WHERE locktype = 'advisory' AND pid = %s AND granted
+                         AND database = (
+                             SELECT oid FROM pg_database WHERE datname = current_database()
+                         )
+                         AND classid = 0 AND objid = %s AND objsubid = 1
+                         AND mode = 'ExclusiveLock'
+                   ) AS held""",
+                (backend_pid, _PROCESS_LOCK),
+            ).fetchone()["held"]
 
     @contextmanager
     def _queue_transaction(self, conn):

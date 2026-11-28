@@ -278,6 +278,7 @@ def create_app(
             worker = Thread(
                 target=_worker, args=(store, conn, search_service, stop), name="ssa-worker"
             )
+            app.state.guard_pid = conn.info.backend_pid
             worker.start()
             app.state.worker = worker
             try:
@@ -308,9 +309,17 @@ def create_app(
     def health():
         return {"status": "ok"}
 
+    def worker_available():
+        if not app.state.worker.is_alive():
+            return False
+        try:
+            return store.owns_worker_lock(app.state.guard_pid)
+        except psycopg.Error:
+            return False
+
     @app.get("/readyz")
     def ready(response: Response):
-        checks = {"worker": app.state.worker.is_alive(), **app.state.probe()}
+        checks = {**app.state.probe(), "worker": worker_available()}
         if not all(checks.values()):
             response.status_code = 503
         return {"ready": all(checks.values()), "checks": checks}
@@ -320,7 +329,7 @@ def create_app(
     ):
         if key is None or not secrets.compare_digest(_digest(key), key_hash):
             raise HTTPException(401, "invalid_api_key")
-        if not app.state.worker.is_alive():
+        if not worker_available():
             raise HTTPException(503, "worker_unavailable")
 
     def require_token(

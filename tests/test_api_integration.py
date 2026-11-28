@@ -305,3 +305,28 @@ def test_ready_and_worker_stage_failure(settings):
         path, headers = session(client)
         job = request_path(submit(client, path, headers))
         assert wait_job(client, job, headers)["error"]["code"] == "search_error"
+
+
+def test_lost_postgres_guard_rejects_requests_while_worker_is_blocked(settings):
+    service = Service(blocked=True)
+    app = create_app(settings, service=service, readiness_probe=lambda: {"postgres": True})
+    with TestClient(app) as client:
+        path, headers = session(client)
+        job = request_path(submit(client, path, headers))
+        try:
+            assert service.entered.wait(3)
+            assert client.get("/readyz").status_code == 200
+            with psycopg.connect(**settings.catalog.postgres) as conn:
+                assert conn.execute(
+                    "SELECT pg_terminate_backend(%s, 1000)", (app.state.guard_pid,)
+                ).fetchone()[0]
+            assert app.state.worker.is_alive()
+            assert client.get("/healthz").status_code == 200
+            readiness = client.get("/readyz")
+            assert readiness.status_code == 503
+            assert readiness.json()["checks"]["worker"] is False
+            assert client.get(job, headers=headers).status_code == 503
+            assert client.post("/v1/sessions", headers=API_HEADER).status_code == 503
+            assert client.post("/v1/sessions").status_code == 401
+        finally:
+            service.released.set()

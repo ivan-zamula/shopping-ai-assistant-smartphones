@@ -6,14 +6,22 @@ from decimal import Decimal, InvalidOperation
 
 import streamlit as st
 
+from smartphone_shopping_assistant.api_client import (
+    API_ENGLISH,
+    PENDING,
+    RESUME,
+    APIClient,
+    RemoteSession,
+)
 from smartphone_shopping_assistant.contracts import FilterPatch, ProductCard
-from smartphone_shopping_assistant.dialogue import SearchService, SessionState
 from smartphone_shopping_assistant.i18n import NODE_LABELS, STOP_LABELS, translate
 from smartphone_shopping_assistant.llm import MODEL
 
 
 def _t(text: str) -> str:
     language = st.session_state.get("ui_language", st.query_params.get("lang", "ru"))
+    if language == "en" and text in API_ENGLISH:
+        return API_ENGLISH[text]
     return translate(text, language)
 
 
@@ -148,8 +156,8 @@ def _show_diagnostics(response) -> None:
 
 
 @st.cache_resource
-def _service() -> SearchService:
-    return SearchService()
+def _service() -> APIClient:
+    return APIClient.from_env()
 
 
 def _clear_ui() -> None:
@@ -202,33 +210,37 @@ def main() -> None:
     )
     st.info(_t("* USD — валюта проекта. Валюта исходного каталога не подтверждена; пересчёта нет."))
     if "dialogue" not in st.session_state:
-        st.session_state.dialogue = SessionState()
+        st.session_state.dialogue = RemoteSession()
         st.session_state.history = []
         st.session_state.last_ui_values = _ui_values()
     if "restore_ui_values" in st.session_state:
         for key, value in st.session_state.pop("restore_ui_values").items():
             st.session_state["ui_" + key] = value
 
+    dialogue = st.session_state.dialogue
+    pending = dialogue.pending
+    waiting = pending is not None
     with st.sidebar:
         st.header(_t("Фильтры"))
-        st.button(_t("Очистить фильтры"), on_click=_clear_ui)
+        st.button(_t("Очистить фильтры"), on_click=_clear_ui, disabled=waiting)
         with st.form("filters"):
-            st.text_input(_t("Бренды через запятую"), key="ui_brands")
-            st.text_input(_t("Цена от"), key="ui_price_min")
-            st.text_input(_t("Цена до"), key="ui_price_max")
-            st.text_input(_t("ОЗУ от, ГБ"), key="ui_ram_min")
-            st.text_input(_t("ОЗУ до, ГБ"), key="ui_ram_max")
-            st.text_input(_t("Память от, ГБ"), key="ui_storage_min")
-            st.text_input(_t("Память до, ГБ"), key="ui_storage_max")
+            st.text_input(_t("Бренды через запятую"), key="ui_brands", disabled=waiting)
+            st.text_input(_t("Цена от"), key="ui_price_min", disabled=waiting)
+            st.text_input(_t("Цена до"), key="ui_price_max", disabled=waiting)
+            st.text_input(_t("ОЗУ от, ГБ"), key="ui_ram_min", disabled=waiting)
+            st.text_input(_t("ОЗУ до, ГБ"), key="ui_ram_max", disabled=waiting)
+            st.text_input(_t("Память от, ГБ"), key="ui_storage_min", disabled=waiting)
+            st.text_input(_t("Память до, ГБ"), key="ui_storage_max", disabled=waiting)
             st.selectbox(
                 _t("Без блокировки оператора"),
                 ["Любой", "Да", "Нет"],
                 key="ui_unlocked",
+                disabled=waiting,
                 format_func=lambda value: translate(value, language),
             )
-            apply = st.form_submit_button(_t("Применить фильтры"))
+            apply = st.form_submit_button(_t("Применить фильтры"), disabled=waiting)
         st.subheader(_t("Применено"))
-        filters = st.session_state.dialogue.filters
+        filters = dialogue.filters
         for line in _applied_filters(filters):
             st.write(line)
 
@@ -247,11 +259,11 @@ def main() -> None:
         except ValueError as exc:
             st.sidebar.error(_t(str(exc)))
     left, right = st.columns(2)
-    if left.button(_t("Показать дешевле"), use_container_width=True):
+    if left.button(_t("Показать дешевле"), use_container_width=True, disabled=waiting):
         action, patch = _t("Покажи дешевле первого"), None
-    if right.button(_t("Сравнить первые два"), use_container_width=True):
+    if right.button(_t("Сравнить первые два"), use_container_width=True, disabled=waiting):
         action, patch = _t("Сравни первые два телефона"), None
-    query = st.chat_input(_t("Например: Samsung с 8 ГБ ОЗУ"))
+    query = st.chat_input(_t("Например: Samsung с 8 ГБ ОЗУ"), max_chars=500, disabled=waiting)
     if query:
         action, patch = query, None
     history = st.session_state.history
@@ -268,12 +280,33 @@ def main() -> None:
         with st.chat_message("assistant"):
             _show(answer)
             _show_diagnostics(answer)
+    resume = False
+    if pending is not None:
+        st.error(_t(st.session_state.get("remote_error", PENDING)))
+        resume = st.button(_t(RESUME))
+        if resume:
+            action = pending.payload["text"]
+            patch = (
+                FilterPatch.model_validate(pending.payload["ui_changes"]) if not action else None
+            )
     if action is not None:
+        session_id = dialogue.session_id
         with st.spinner(_t("Подбираем смартфоны…")):
-            response = _service().handle(action, st.session_state.dialogue, ui_changes=patch)
-        if response.status in ("ok", "empty"):
+            if resume:
+                response = _service().resume(dialogue)
+            else:
+                response = _service().handle(action, dialogue, ui_changes=patch, language=language)
+        if dialogue.pending is not None:
+            st.session_state.remote_error = response.message
+            st.rerun()
+        st.session_state.pop("remote_error", None)
+        if session_id is not None and dialogue.session_id is None:
+            st.session_state.last_ui_values = {
+                key: "Любой" if key == "unlocked" else "" for key in _ui_values()
+            }
+        if response.status in ("ok", "empty") and patch is not None:
             st.session_state.last_ui_values = _ui_values()
-        elif st.session_state.get("pending_clear") or "clear_previous_values" in st.session_state:
+        elif response.status not in ("ok", "empty") and "clear_previous_values" in st.session_state:
             st.session_state.restore_ui_values = st.session_state.clear_previous_values
         st.session_state.pop("clear_previous_values", None)
         st.session_state.history.append((action or _t("Фильтры"), response))

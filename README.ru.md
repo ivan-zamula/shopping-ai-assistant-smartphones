@@ -1,4 +1,4 @@
-# Shopping AI-Assistant (Smartphones)
+# ИИ-Помощник продаж (Смартфоны)
 
 [English](README.md) | [Русский](README.ru.md)
 
